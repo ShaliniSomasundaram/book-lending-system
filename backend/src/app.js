@@ -1,6 +1,10 @@
 const express = require('express');
 const cors = require('cors');
 const healthRoutes = require('./routes/healthRoutes');
+const memberRoutes = require('./routes/memberRoutes');
+const bookRoutes = require('./routes/bookRoutes');
+const offerRoutes = require('./routes/offerRoutes');
+const loanRoutes = require('./routes/loanRoutes');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 
@@ -19,6 +23,10 @@ app.get('/', (req, res) => {
 });
 
 app.use('/api/health', healthRoutes);
+app.use('/api/members', memberRoutes);
+app.use('/api/books', bookRoutes);
+app.use('/api/offers', offerRoutes);
+app.use('/api/loans', loanRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
