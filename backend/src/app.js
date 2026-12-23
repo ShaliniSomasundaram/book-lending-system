@@ -5,6 +5,7 @@ const memberRoutes = require('./routes/memberRoutes');
 const bookRoutes = require('./routes/bookRoutes');
 const offerRoutes = require('./routes/offerRoutes');
 const loanRoutes = require('./routes/loanRoutes');
+const chatImportRoutes = require('./routes/chatImportRoutes');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 
@@ -27,6 +28,7 @@ app.use('/api/members', memberRoutes);
 app.use('/api/books', bookRoutes);
 app.use('/api/offers', offerRoutes);
 app.use('/api/loans', loanRoutes);
+app.use('/api/chat-import', chatImportRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
