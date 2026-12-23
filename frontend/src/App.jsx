@@ -128,8 +128,7 @@ function LoansPage({ onLoanReturned }) {
     try {
       await returnLoan(loanId);
       setNotice('Book marked as returned.');
-      await loadLoans();
-      await onLoanReturned();
+      await Promise.all([loadLoans(), loadCreateOptions(), onLoanReturned()]);
     } catch (returnError) {
       setError(returnError.message || 'Could not mark this loan as returned.');
     } finally {
