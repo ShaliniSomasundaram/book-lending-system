@@ -6,7 +6,9 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "demo:seed": "node database/demoData.js seed",
+    "demo:cleanup": "node database/demoData.js cleanup"
   },
   "dependencies": {
     "cors": "^2.8.5",

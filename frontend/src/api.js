@@ -29,3 +29,4 @@ export const getOffersForBook = (bookId) => request(`/offers/book/${encodeURICom
 export const returnLoan = (loanId) => request(`/loans/${encodeURIComponent(loanId)}/return`, { method: 'POST' });
 export const previewChatImport = () => request('/chat-import/preview');
 export const importSampleChat = () => request('/chat-import/import', { method: 'POST' });
+export const getBookRequests = () => request('/chat-import/requests');

@@ -1,495 +1,171 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  getActiveLoans,
-  getBooks,
-  getHealth,
-  getLoans,
-  getMembers,
-  getOffers,
-  getOffersForBook,
-  getOverdueLoans,
-  importSampleChat,
-  previewChatImport,
-  returnLoan,
-  createLoan,
-  searchBooks,
+  createLoan, getActiveLoans, getBookRequests, getBooks, getHealth, getLoans,
+  getMembers, getOffers, getOffersForBook, getOverdueLoans, importSampleChat,
+  previewChatImport, returnLoan, searchBooks,
 } from './api.js';
 import './App.css';
 
-function formatDate(value) {
-  if (!value) return 'No due date';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-function StatusBadge({ status }) {
-  const labels = { available: 'Available', lent: 'On loan', withdrawn: 'Withdrawn' };
-  return <span className={`status-badge status-${status}`}>{labels[status] || status}</span>;
-}
-
-function localDateValue(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function LoansPage({ onLoanReturned }) {
-  const [filter, setFilter] = useState('all');
-  const [loans, setLoans] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [returningId, setReturningId] = useState(null);
-  const [notice, setNotice] = useState('');
-  const [offers, setOffers] = useState([]);
-  const [members, setMembers] = useState([]);
-  const [optionsLoading, setOptionsLoading] = useState(true);
-  const [optionsError, setOptionsError] = useState('');
-  const [formError, setFormError] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [loanForm, setLoanForm] = useState(() => {
-    const lentDate = new Date();
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + 14);
-    return { offerId: '', borrowerId: '', lentAt: localDateValue(lentDate), dueAt: localDateValue(dueDate) };
-  });
-
-  const loadLoans = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = filter === 'active'
-        ? await getActiveLoans()
-        : filter === 'overdue'
-          ? await getOverdueLoans()
-          : await getLoans();
-      setLoans(data);
-    } catch (loadError) {
-      setError(loadError.message || 'Could not load loans.');
-    } finally {
-      setLoading(false);
-    }
-  }, [filter]);
-
-  useEffect(() => { loadLoans(); }, [loadLoans]);
-
-  const loadCreateOptions = useCallback(async () => {
-    setOptionsLoading(true);
-    setOptionsError('');
-    try {
-      const [allOffers, allMembers] = await Promise.all([getOffers(), getMembers()]);
-      setOffers(allOffers.filter((offer) => offer.status === 'available'));
-      setMembers(allMembers);
-    } catch (loadError) {
-      setOptionsError(loadError.message || 'Could not load members and available offers.');
-    } finally {
-      setOptionsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { loadCreateOptions(); }, [loadCreateOptions]);
-
-  async function handleCreateLoan(event) {
-    event.preventDefault();
-    setFormError('');
-    setNotice('');
-    if (!loanForm.offerId || !loanForm.borrowerId || !loanForm.lentAt || !loanForm.dueAt) {
-      setFormError('Choose an offer and borrower, and enter both dates.');
-      return;
-    }
-    if (loanForm.dueAt <= loanForm.lentAt) {
-      setFormError('Expected return date must be after the lending date.');
-      return;
-    }
-
-    setCreating(true);
-    try {
-      await createLoan({
-        offer_id: Number(loanForm.offerId),
-        borrower_id: Number(loanForm.borrowerId),
-        lent_at: loanForm.lentAt,
-        due_at: loanForm.dueAt,
-      });
-      setNotice('Loan created. The copy is now marked as on loan.');
-      setLoanForm((current) => ({ ...current, offerId: '' }));
-      await Promise.all([loadLoans(), loadCreateOptions(), onLoanReturned()]);
-    } catch (createError) {
-      setFormError(createError.message || 'Could not create this loan.');
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function handleReturn(loanId) {
-    setReturningId(loanId);
-    setNotice('');
-    setError('');
-    try {
-      await returnLoan(loanId);
-      setNotice('Book marked as returned.');
-      await Promise.all([loadLoans(), loadCreateOptions(), onLoanReturned()]);
-    } catch (returnError) {
-      setError(returnError.message || 'Could not mark this loan as returned.');
-    } finally {
-      setReturningId(null);
-    }
-  }
-
-  function getLoanStatus(loan) {
-    if (loan.returned_at) return 'returned';
-    if (loan.due_at && new Date(loan.due_at).getTime() < Date.now()) return 'overdue';
-    return 'active';
-  }
-
-  const filters = [['all', 'All loans'], ['active', 'Active'], ['overdue', 'Overdue']];
-
-  return (
-    <>
-      <section className="page-heading loans-heading">
-        <div><p className="eyebrow">ADMINISTRATION</p><h1>Loan records</h1><p className="subheading">Track borrowed copies and record returns.</p></div>
-        <button className="quiet-button" type="button" onClick={loadLoans} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh loans'}</button>
-      </section>
-      <section className="panel loans-panel" aria-labelledby="loans-title">
-        <section className="create-loan-section" aria-labelledby="create-loan-title">
-          <div className="create-loan-heading"><p className="eyebrow">RECORD A HANDOFF</p><h2 id="create-loan-title">Create a loan</h2></div>
-          <p className="create-loan-help">Only available copies can be selected. The chosen copy is marked on loan after submission.</p>
-          {formError && <div className="inline-error loan-form-error" role="alert">{formError}</div>}
-          {notice && <div className="success-banner" role="status">{notice}</div>}
-          {optionsError && <div className="error-banner loan-options-error" role="alert"><div><strong>Loan options unavailable.</strong><span>{optionsError}</span></div><button type="button" onClick={loadCreateOptions}>Try again</button></div>}
-          {optionsLoading ? <div className="loading-state compact" role="status"><span className="spinner" />Loading members and available offers…</div> :
-            <form className="loan-create-form" onSubmit={handleCreateLoan}>
-              <label className="loan-field loan-offer-field" htmlFor="loan-offer">Available book offer
-                <select id="loan-offer" value={loanForm.offerId} onChange={(event) => setLoanForm((current) => ({ ...current, offerId: event.target.value }))} required disabled={creating || Boolean(optionsError)}>
-                  <option value="">Select an available copy</option>
-                  {offers.map((offer) => <option key={offer.id} value={offer.id}>{offer.book_title} — {offer.member_name}{offer.location ? ` · ${offer.location}` : ''}</option>)}
-                </select>
-              </label>
-              {loanForm.offerId && (() => { const selected = offers.find((offer) => String(offer.id) === loanForm.offerId); return selected ? <div className="selected-offer" aria-live="polite"><span>Book <strong>{selected.book_title}</strong></span><span>Lender <strong>{selected.member_name}</strong></span></div> : null; })()}
-              <label className="loan-field loan-borrower-field" htmlFor="loan-borrower">Borrower
-                <select id="loan-borrower" value={loanForm.borrowerId} onChange={(event) => setLoanForm((current) => ({ ...current, borrowerId: event.target.value }))} required disabled={creating || Boolean(optionsError)}>
-                  <option value="">Select a member</option>
-                  {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-                </select>
-              </label>
-              <label className="loan-field loan-lent-field" htmlFor="loan-lent-at">Lending date
-                <input id="loan-lent-at" type="date" value={loanForm.lentAt} onChange={(event) => setLoanForm((current) => ({ ...current, lentAt: event.target.value }))} required disabled={creating} />
-              </label>
-              <label className="loan-field loan-due-field" htmlFor="loan-due-at">Expected return date
-                <input id="loan-due-at" type="date" value={loanForm.dueAt} onChange={(event) => setLoanForm((current) => ({ ...current, dueAt: event.target.value }))} required disabled={creating} />
-              </label>
-              <button className="primary-button loan-submit" type="submit" disabled={creating || optionsLoading || Boolean(optionsError) || offers.length === 0 || members.length === 0}>
-                {creating ? 'Creating loan…' : 'Create loan'}
-              </button>
-              {!optionsError && !optionsLoading && offers.length === 0 && <p className="loan-form-empty">There are no available offers to lend right now.</p>}
-            </form>}
-        </section>
-        <div className="loans-toolbar">
-          <div><p className="eyebrow">LOAN HISTORY</p><h2 id="loans-title">All loans</h2></div>
-          <div className="filter-group" role="group" aria-label="Filter loans">
-            {filters.map(([value, label]) => <button key={value} className={filter === value ? 'filter-button selected' : 'filter-button'} type="button" aria-pressed={filter === value} onClick={() => { setNotice(''); setFilter(value); }}>{label}</button>)}
-          </div>
-        </div>
-        {notice && <div className="success-banner" role="status">{notice}</div>}
-        {error && <div className="error-banner loans-error" role="alert"><div><strong>Loan request failed.</strong><span>{error}</span></div><button type="button" onClick={loadLoans}>Try again</button></div>}
-        {loading ? <div className="loading-state" role="status"><span className="spinner" />Loading loans…</div>
-          : loans.length === 0 && !error ? <div className="empty-state loans-empty"><span aria-hidden="true">✓</span><strong>No {filter === 'all' ? '' : `${filter} `}loans found</strong><p>Loan records will appear here when a copy is borrowed.</p></div>
-            : loans.length > 0 && <div className="table-scroll loans-table-scroll">
-              <table className="loans-table">
-                <thead><tr><th>Book title</th><th>Lender</th><th>Borrower</th><th>Lent date</th><th>Due date</th><th>Return date</th><th>Loan status</th><th>Action</th></tr></thead>
-                <tbody>{loans.map((loan) => {
-                  const status = getLoanStatus(loan);
-                  const isActive = !loan.returned_at;
-                  return <tr key={loan.id}>
-                    <td className="book-cell">{loan.book_title || '—'}</td>
-                    <td>{loan.lender_name || '—'}</td>
-                    <td>{loan.borrower_name || '—'}</td>
-                    <td>{formatDate(loan.lent_at)}</td>
-                    <td>{formatDate(loan.due_at)}</td>
-                    <td>{loan.returned_at ? formatDate(loan.returned_at) : '—'}</td>
-                    <td><span className={`loan-status loan-status-${status}`}>{status === 'returned' ? 'Returned' : status === 'overdue' ? 'Overdue' : 'Active'}</span></td>
-                    <td>{isActive ? <button className="return-button" type="button" onClick={() => handleReturn(loan.id)} disabled={returningId === loan.id}>{returningId === loan.id ? 'Returning…' : 'Mark returned'}</button> : <span className="action-dash">—</span>}</td>
-                  </tr>;
-                })}</tbody>
-              </table>
-            </div>}
-      </section>
-      <footer className="page-footer">Loan history is kept when a copy is returned.</footer>
-    </>
-  );
-}
-
-const categoryLabels = [
-  ['lend post', 'Lend posts'], ['seek post', 'Seek posts'],
-  ['informal offer', 'Informal offers'], ['informal seeking', 'Informal seeking'],
-  ['borrowing confirmation', 'Borrowing confirmations'], ['return confirmation', 'Return confirmations'],
-  ['general message', 'General messages'], ['ambiguous message', 'Ambiguous messages'],
+const navItems = [
+  ['dashboard', 'Dashboard'], ['find-books', 'Find Books'], ['loans', 'Loans'],
+  ['book-requests', 'Book Requests'], ['chat-import', 'Chat Import'],
+];
+const categories = [
+  ['lend post', 'Lend posts'], ['seek post', 'Seek posts'], ['informal offer', 'Informal offers'],
+  ['informal seeking', 'Informal seeking'], ['borrowing confirmation', 'Borrowing confirmations'],
+  ['return confirmation', 'Return confirmations'], ['general message', 'General messages'],
+  ['ambiguous message', 'Ambiguous messages'],
 ];
 
-function needsManualReview(message) {
-  return message.category === 'ambiguous message'
-    || message.category === 'return confirmation'
-    || Number(message.copyAvailability?.lent || 0) > 0
-    || (message.category === 'borrowing confirmation'
-      && /has been picked up/i.test(message.body)
-      && /agree on the return date/i.test(message.body));
+function formatDate(value) {
+  if (!value) return 'Not recorded';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
+function localDateValue(date = new Date()) {
+  const year = date.getFullYear();
+  return `${year}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+function StatusBadge({ status }) {
+  const labels = { available: 'Available to borrow', lent: 'On loan', withdrawn: 'Withdrawn', unlisted: 'No copy offered' };
+  return <span className={`status-badge status-${status}`}>{labels[status] || status}</span>;
+}
+function PageHeading({ eyebrow, title, description, action }) {
+  return <section className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="subheading">{description}</p></div>{action}</section>;
+}
+function Loading({ children = 'Loading information…' }) { return <p className="loading-state" role="status">{children}</p>; }
+function ErrorBox({ error, retry }) { return error ? <div className="error-banner" role="alert"><p>{error}</p>{retry && <button className="secondary-button" onClick={retry} type="button">Try again</button>}</div> : null; }
 
-function ChatImportPage({ importSummary, onImportComplete }) {
-  const [preview, setPreview] = useState(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [importLoading, setImportLoading] = useState(false);
+function FindBooksPage() {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [searched, setSearched] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  async function loadPreview() {
-    setPreviewLoading(true);
-    setError('');
+  async function search(event) {
+    event.preventDefault();
+    if (!query.trim()) return;
+    setLoading(true); setError(''); setSearched(true); setResults([]);
     try {
-      setPreview(await previewChatImport());
-    } catch (loadError) {
-      setError(loadError.message || 'Could not preview the WhatsApp chat.');
-    } finally {
-      setPreviewLoading(false);
-    }
+      const books = await searchBooks(query.trim());
+      const groups = await Promise.all(books.map(async (book) => ({ book, offers: await getOffersForBook(book.id) })));
+      setResults(groups.flatMap(({ book, offers }) => offers.length
+        ? offers.map((offer) => ({ key: `offer-${offer.id}`, title: offer.book_title || book.title, lender: offer.member_name, location: offer.location, status: offer.status }))
+        : [{ key: `book-${book.id}`, title: book.title, lender: null, location: null, status: 'unlisted' }]));
+    } catch (err) { setError(err.message || 'Book search failed.'); }
+    finally { setLoading(false); }
   }
-
-  async function handleImport() {
-    if (!preview || importSummary || importLoading) return;
-    setImportLoading(true);
-    setError('');
-    try {
-      onImportComplete(await importSampleChat());
-    } catch (importError) {
-      setError(importError.message || 'Could not import the WhatsApp chat.');
-    } finally {
-      setImportLoading(false);
-    }
-  }
-
-  const reviewMessages = (preview?.messages || []).filter(needsManualReview);
-  const summaryItems = importSummary ? [
-    ['Messages added', importSummary.messagesImported],
-    ['Members created', importSummary.membersCreated],
-    ['Books created', importSummary.booksCreated],
-    ['Offers created', importSummary.offersCreated],
-    ['Loans created', importSummary.loansCreated],
-    ['Messages for review', importSummary.messagesRequiringReview],
-  ] : [];
-
   return <>
-    <section className="page-heading">
-      <p className="eyebrow">WHATSAPP CHAT</p>
-      <h1>Review and import messages.</h1>
-      <p className="subheading">Preview the sample chat before saving messages and clearly identified records.</p>
-    </section>
-    <section className="panel chat-import-panel" aria-labelledby="chat-import-title">
-      <div className="panel-heading">
-        <div><p className="eyebrow">SAMPLE CHAT FILE</p><h2 id="chat-import-title">WhatsApp import</h2></div>
-        <button className="quiet-button" type="button" onClick={loadPreview} disabled={previewLoading}>
-          {previewLoading ? 'Previewing…' : 'Preview WhatsApp chat'}
-        </button>
-      </div>
-      <p className="chat-import-note">Import runs only when you press the button. Ambiguous messages stay available for manual review and do not create loans.</p>
-      {error && <div className="error-banner" role="alert">{error}</div>}
-      {previewLoading && <div className="loading-state" role="status"><span className="spinner" />Reading chat messages…</div>}
-      {!previewLoading && preview && <>
-        <div className="preview-meta"><strong>{preview.totalMessages} messages found</strong><span>{preview.source}</span></div>
-        <h3 className="section-label">Parsed categories</h3>
-        <div className="category-grid">
-          {categoryLabels.map(([key, label]) => <div className="category-card" key={key}><span>{label}</span><strong>{preview.categoryCounts?.[key] || 0}</strong></div>)}
-        </div>
-        <div className="review-heading"><div><h3 className="section-label">Manual review</h3><p>{reviewMessages.length} messages need a person to confirm details.</p></div></div>
-        {reviewMessages.length ? <ul className="review-list">{reviewMessages.map((message) => <li className="review-item" key={message.index}>
-          <div className="review-meta"><strong>#{message.index} · {message.sender || 'Unknown sender'}</strong><span>{message.date}{message.time ? `, ${message.time}` : ''} · {message.category}</span></div>
-          <p>{message.originalText || message.body}</p>
-          {message.reviewNote && <small>{message.reviewNote}</small>}
-        </li>)}</ul> : <div className="empty-state"><strong>No messages flagged for review</strong></div>}
-        {importSummary ? <section className="import-summary" aria-live="polite">
-          <h3>Import complete</h3>
-          <p>{importSummary.messagesImported === 0 && importSummary.messagesAlreadyPresent > 0
-            ? `No new messages were added; ${importSummary.messagesAlreadyPresent} were already imported.`
-            : `${importSummary.messagesImported} messages were added to the database.`}</p>
-          <div className="summary-grid">{summaryItems.map(([label, value]) => <div key={label}><strong>{value ?? 0}</strong><span>{label}</span></div>)}</div>
-          <p className="summary-note">The import endpoint is idempotent. This result is retained while you use the other pages to help prevent accidental repeat imports.</p>
-        </section> : <div className="import-actions"><button className="primary-button import-button" type="button" onClick={handleImport} disabled={importLoading || !preview}>
-          {importLoading ? 'Importing…' : 'Import chat to database'}
-        </button></div>}
-      </>}
-      {!previewLoading && !preview && !error && <div className="empty-state"><strong>Preview the chat to see message categories and review items.</strong></div>}
+    <PageHeading eyebrow="COMMUNITY CATALOGUE" title="Find a book to read" description="Search by title and compare copies shared by different neighbours." />
+    <section className="panel" aria-labelledby="find-heading">
+      <h2 id="find-heading">Search books</h2>
+      <form className="search-form" onSubmit={search}>
+        <label htmlFor="book-search">Book title</label>
+        <div className="search-controls"><input id="book-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="For example, The White Tiger" required />
+          <button className="primary-button" type="submit" disabled={loading}>{loading ? 'Searching…' : 'Search books'}</button></div>
+      </form>
+      <p className="help-text">Each result is a separate physical copy. Availability can differ between neighbours.</p>
+      <ErrorBox error={error} />
+      {loading && <Loading>Searching the catalogue…</Loading>}
+      {!loading && searched && !error && results.length === 0 && <div className="empty-state"><h3>No matching books found</h3><p>Try another title or a shorter search.</p></div>}
+      {!loading && results.length > 0 && <div className="card-list" aria-live="polite">{results.map((item) => <article className="book-result" key={item.key}>
+        <div><h3>{item.title}</h3><p><strong>Offered by:</strong> {item.lender || 'No member listed'}</p><p><strong>Pickup area:</strong> {item.location || 'Not specified'}</p></div><StatusBadge status={item.status} />
+      </article>)}</div>}
     </section>
   </>;
 }
 
-export default function App() {
-  const [view, setView] = useState('dashboard');
-  const [importSummary, setImportSummary] = useState(null);
-  const [dashboard, setDashboard] = useState(null);
-  const [dashboardLoading, setDashboardLoading] = useState(true);
-  const [dashboardError, setDashboardError] = useState('');
-  const [query, setQuery] = useState('');
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchError, setSearchError] = useState('');
-  const [hasSearched, setHasSearched] = useState(false);
-  const [results, setResults] = useState([]);
-
-  const loadDashboard = useCallback(async () => {
-    setDashboardLoading(true);
-    setDashboardError('');
-    try {
-      const [health, books, offers, activeLoans, overdueLoans] = await Promise.all([
-        getHealth(), getBooks(), getOffers(), getActiveLoans(), getOverdueLoans(),
-      ]);
-      setDashboard({ health, books, offers, activeLoans, overdueLoans });
-    } catch (error) {
-      setDashboardError(error.message || 'Could not load dashboard data.');
-    } finally {
-      setDashboardLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { loadDashboard(); }, [loadDashboard]);
-
-  async function handleSearch(event) {
-    event.preventDefault();
-    const title = query.trim();
-    if (!title) return;
-    setSearchLoading(true);
-    setSearchError('');
-    setHasSearched(true);
-    setResults([]);
-    try {
-      const books = await searchBooks(title);
-      const grouped = await Promise.all(books.map(async (book) => ({
-        book,
-        offers: await getOffersForBook(book.id),
-      })));
-      setResults(grouped.flatMap(({ book, offers }) => offers.length
-        ? offers.map((offer) => ({
-          key: `offer-${offer.id}`,
-          title: offer.book_title || book.title,
-          member: offer.member_name,
-          location: offer.location,
-          status: offer.status,
-        }))
-        : [{ key: `book-${book.id}`, title: book.title, member: null, location: null, status: 'unlisted' }]));
-    } catch (error) {
-      setSearchError(error.message || 'Book search failed.');
-    } finally {
-      setSearchLoading(false);
-    }
-  }
-
-  const books = dashboard?.books || [];
-  const offers = dashboard?.offers || [];
-  const activeLoans = dashboard?.activeLoans || [];
-  const overdueLoans = dashboard?.overdueLoans || [];
+function DashboardPage({ onRefresh, loading, error, data }) {
+  const books = data?.books || []; const offers = data?.offers || []; const members = data?.members || [];
+  const loans = data?.loans || []; const active = loans.filter((loan) => !loan.returned_at);
+  const overdue = active.filter((loan) => loan.due_at && new Date(loan.due_at).getTime() < Date.now());
+  const requests = data?.requests || [];
   const stats = [
-    { label: 'Book titles', value: books.length, hint: 'in the catalogue', icon: '▤', kind: 'books' },
-    { label: 'Available copies', value: offers.filter((offer) => offer.status === 'available').length, hint: 'ready to borrow', icon: '✓', kind: 'available' },
-    { label: 'Active loans', value: activeLoans.length, hint: 'currently with readers', icon: '↗', kind: 'loans' },
-    { label: 'Overdue loans', value: overdueLoans.length, hint: 'past the due date', icon: '!', kind: 'overdue' },
+    ['Members', members.length], ['Book titles', books.length],
+    ['Available copies', offers.filter((offer) => offer.status === 'available').length],
+    ['Active loans', active.length], ['Overdue loans', overdue.length],
   ];
+  const activity = loans.flatMap((loan) => [
+    { key: `loan-${loan.id}`, date: loan.lent_at, text: `${loan.borrower_name} borrowed ${loan.book_title}` },
+    ...(loan.returned_at ? [{ key: `return-${loan.id}`, date: loan.returned_at, text: `${loan.borrower_name} returned ${loan.book_title}` }] : []),
+  ]).sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5);
+  return <>
+    <PageHeading eyebrow="YOUR NEIGHBOURHOOD LIBRARY" title="Good books are better shared" description="A welcoming place to find a read, lend a copy and keep track of returns." action={<button className="secondary-button" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh dashboard'}</button>} />
+    <ErrorBox error={error} retry={onRefresh} />
+    <section className="stats-grid" aria-label="Library overview">{stats.map(([label, value]) => <article className={`stat-card ${label === 'Overdue loans' && value ? 'stat-card-alert' : ''}`} key={label}><h2>{label}</h2><strong>{loading && !data ? '—' : value}</strong></article>)}</section>
+    {overdue.length > 0 && <section className="notice-card overdue-notice" aria-labelledby="overdue-heading"><h2 id="overdue-heading">Overdue books need attention</h2><p>{overdue.length} {overdue.length === 1 ? 'copy is' : 'copies are'} past the expected return date. Please contact the borrower kindly.</p><ul>{overdue.slice(0, 5).map((loan) => <li key={loan.id}><strong>{loan.book_title}</strong> — with {loan.borrower_name}; due {formatDate(loan.due_at)}</li>)}</ul></section>}
+    <div className="dashboard-columns">
+      <section className="panel"><h2>Recent lending and returns</h2>{loading && !data ? <Loading /> : activity.length ? <ul className="activity-list">{activity.map((item) => <li key={item.key}><span>{item.text}</span><time>{formatDate(item.date)}</time></li>)}</ul> : <p className="empty-state">No lending activity has been recorded yet.</p>}</section>
+      <section className="panel"><h2>Book requests</h2><p className="help-text">Requests stay open until members confirm what happened.</p>{loading && !data ? <Loading /> : <><p className="request-count">{requests.length} open requests</p><button className="secondary-button" type="button" onClick={() => window.dispatchEvent(new CustomEvent('bookloop:navigate', { detail: 'book-requests' }))}>View book requests</button></>}</section>
+    </div>
+  </>;
+}
 
-  return (
-    <main className="app-shell" id="home">
-      <header className="topbar">
-        <a className="brand" href="#home" aria-label="Bookloop home">
-          <span className="brand-mark" aria-hidden="true">B</span><span>Bookloop</span>
-        </a>
-        <nav className="main-nav" aria-label="Main navigation">
-          <button className={view === 'dashboard' ? 'nav-button current' : 'nav-button'} type="button" onClick={() => setView('dashboard')}>Dashboard</button>
-          <button className={view === 'loans' ? 'nav-button current' : 'nav-button'} type="button" onClick={() => setView('loans')}>Loans</button>
-          <button className={view === 'chat-import' ? 'nav-button current' : 'nav-button'} type="button" onClick={() => setView('chat-import')}>Chat import</button>
-        </nav>
-        <div className="topbar-right">
-          <span className={`connection-state ${dashboard?.health ? 'connected' : ''}`}>
-            <span className="connection-dot" />
-            {dashboard?.health ? 'API connected' : dashboardLoading ? 'Connecting' : 'API unavailable'}
-          </span>
-          <button className="quiet-button" type="button" onClick={loadDashboard} disabled={dashboardLoading}>
-            {dashboardLoading ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </div>
-      </header>
+function LoansPage({ onLoanChanged }) {
+  const [filter, setFilter] = useState('all'); const [loans, setLoans] = useState([]); const [offers, setOffers] = useState([]); const [members, setMembers] = useState([]);
+  const [loading, setLoading] = useState(true); const [optionsLoading, setOptionsLoading] = useState(true);
+  const [error, setError] = useState(''); const [optionsError, setOptionsError] = useState(''); const [formError, setFormError] = useState(''); const [notice, setNotice] = useState('');
+  const [returning, setReturning] = useState(null); const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState(() => { const due = new Date(); due.setDate(due.getDate() + 14); return { offerId: '', borrowerId: '', lentAt: localDateValue(), dueAt: localDateValue(due) }; });
+  const loadLoans = useCallback(async () => { setLoading(true); setError(''); try { setLoans(await getLoans()); } catch (err) { setError(err.message || 'Could not load loans.'); } finally { setLoading(false); } }, []);
+  const loadOptions = useCallback(async () => { setOptionsLoading(true); setOptionsError(''); try { const [allOffers, allMembers] = await Promise.all([getOffers(), getMembers()]); setOffers(allOffers.filter((offer) => offer.status === 'available')); setMembers(allMembers); } catch (err) { setOptionsError(err.message || 'Could not load available copies and members.'); } finally { setOptionsLoading(false); } }, []);
+  useEffect(() => { loadLoans(); loadOptions(); }, [loadLoans, loadOptions]);
+  const visible = loans.filter((loan) => filter === 'returned' ? Boolean(loan.returned_at) : filter === 'active' ? !loan.returned_at : filter === 'overdue' ? !loan.returned_at && loan.due_at && new Date(loan.due_at).getTime() < Date.now() : true);
+  function status(loan) { if (loan.returned_at) return 'Returned'; return loan.due_at && new Date(loan.due_at).getTime() < Date.now() ? 'Overdue' : 'Active'; }
+  async function submit(event) { event.preventDefault(); setFormError(''); setNotice(''); if (!form.offerId || !form.borrowerId || !form.lentAt || !form.dueAt) { setFormError('Choose an available copy and borrower, then enter both dates.'); return; } if (form.dueAt <= form.lentAt) { setFormError('Expected return date must be after the lending date.'); return; } setCreating(true); try { await createLoan({ offer_id: Number(form.offerId), borrower_id: Number(form.borrowerId), lent_at: form.lentAt, due_at: form.dueAt }); setNotice('Loan created. This copy is now on loan.'); setForm((old) => ({ ...old, offerId: '' })); await Promise.all([loadLoans(), loadOptions(), onLoanChanged()]); } catch (err) { setFormError(err.message || 'Could not create this loan.'); } finally { setCreating(false); } }
+  async function markReturned(id) { setReturning(id); setNotice(''); setError(''); try { await returnLoan(id); setNotice('Book marked as returned. The copy is available again.'); await Promise.all([loadLoans(), loadOptions(), onLoanChanged()]); } catch (err) { setError(err.message || 'Could not mark this loan as returned.'); } finally { setReturning(null); } }
+  const filters = [['all', 'All'], ['active', 'Active'], ['overdue', 'Overdue'], ['returned', 'Returned']];
+  return <>
+    <PageHeading eyebrow="LENDING DESK" title="Loans and returns" description="Record a lending handoff, see what is due and keep the return history." action={<button className="secondary-button" type="button" onClick={loadLoans} disabled={loading}>Refresh loans</button>} />
+    <section className="panel create-loan-panel"><h2>Create a loan</h2><p className="help-text">Only copies marked available can be selected.</p>
+      {formError && <p className="inline-error" role="alert">{formError}</p>}{notice && <p className="success-banner" role="status">{notice}</p>}{optionsError && <ErrorBox error={optionsError} retry={loadOptions} />}
+      {optionsLoading ? <Loading>Loading members and available copies…</Loading> : <form className="loan-form" onSubmit={submit}>
+        <label htmlFor="loan-offer">Available book copy<select id="loan-offer" value={form.offerId} onChange={(event) => setForm({ ...form, offerId: event.target.value })} disabled={creating || Boolean(optionsError)} required><option value="">Choose a book and lender</option>{offers.map((offer) => <option key={offer.id} value={offer.id}>{offer.book_title} — {offer.member_name}{offer.location ? ` · ${offer.location}` : ''}</option>)}</select></label>
+        {form.offerId && (() => { const offer = offers.find((item) => String(item.id) === form.offerId); return offer ? <p className="selected-offer" aria-live="polite"><strong>Book:</strong> {offer.book_title} <span aria-hidden="true"> | </span><strong>Lender:</strong> {offer.member_name}</p> : null; })()}
+        <label htmlFor="loan-borrower">Borrower<select id="loan-borrower" value={form.borrowerId} onChange={(event) => setForm({ ...form, borrowerId: event.target.value })} disabled={creating || Boolean(optionsError)} required><option value="">Choose a member</option>{members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>
+        <label htmlFor="loan-lent">Lending date<input id="loan-lent" type="date" value={form.lentAt} onChange={(event) => setForm({ ...form, lentAt: event.target.value })} required /></label>
+        <label htmlFor="loan-due">Expected return date<input id="loan-due" type="date" value={form.dueAt} onChange={(event) => setForm({ ...form, dueAt: event.target.value })} required /></label>
+        <button className="primary-button" type="submit" disabled={creating || optionsLoading || !offers.length || !members.length}>{creating ? 'Creating loan…' : 'Create loan'}</button>
+        {!optionsLoading && !offers.length && <p className="empty-state">There are no available copies to lend right now.</p>}
+      </form>}
+    </section>
+    <section className="panel"><div className="section-title-row"><h2>Loan history</h2><div className="filter-group" role="group" aria-label="Filter loans">{filters.map(([value, label]) => <button key={value} className={`filter-button ${filter === value ? 'selected' : ''}`} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div></div>
+      <ErrorBox error={error} retry={loadLoans} />{loading ? <Loading>Loading loan records…</Loading> : visible.length === 0 ? <div className="empty-state"><h3>No {filter === 'all' ? '' : `${filter} `}loans</h3><p>Records will appear here as copies are borrowed.</p></div> : <div className="card-list">{visible.map((loan) => <article className={`loan-card loan-${status(loan).toLowerCase()}`} key={loan.id}><div className="loan-card-head"><h3>{loan.book_title || 'Book title unavailable'}</h3><span className={`loan-status loan-status-${status(loan).toLowerCase()}`}>{status(loan)}</span></div><dl><div><dt>Borrower</dt><dd>{loan.borrower_name || 'Not recorded'}</dd></div><div><dt>Lender</dt><dd>{loan.lender_name || 'Not recorded'}</dd></div><div><dt>Lent</dt><dd>{formatDate(loan.lent_at)}</dd></div><div><dt>Due</dt><dd>{formatDate(loan.due_at)}</dd></div><div><dt>Returned</dt><dd>{formatDate(loan.returned_at)}</dd></div></dl>{!loan.returned_at && <button className="primary-button" type="button" onClick={() => markReturned(loan.id)} disabled={returning === loan.id}>{returning === loan.id ? 'Recording return…' : 'Mark returned'}</button>}</article>)}</div>}
+    </section>
+  </>;
+}
 
-      <div className="page-content">
-        {view === 'loans' ? <LoansPage onLoanReturned={loadDashboard} /> : view === 'chat-import' ? <ChatImportPage importSummary={importSummary} onImportComplete={setImportSummary} /> : <>
-        <section className="page-heading">
-          <p className="eyebrow">COMMUNITY LIBRARY</p>
-          <h1>Good books, better shared.</h1>
-          <p className="subheading">A quick view of shared books and loans that need attention.</p>
-        </section>
+function BookRequestsPage() {
+  const [requests, setRequests] = useState([]); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  const load = useCallback(async () => { setLoading(true); setError(''); try { setRequests(await getBookRequests()); } catch (err) { setError(err.message || 'Could not load book requests.'); } finally { setLoading(false); } }, []);
+  useEffect(() => { load(); }, [load]);
+  return <><PageHeading eyebrow="NEIGHBOUR REQUESTS" title="Books people are looking for" description="Requests come from chat messages. A possible match is a suggestion, not proof that a book was lent." action={<button className="secondary-button" onClick={load} type="button" disabled={loading}>Refresh requests</button>} />
+    <ErrorBox error={error} retry={load} />{loading ? <Loading>Loading requests…</Loading> : requests.length === 0 ? <section className="panel empty-state"><h2>No requests found</h2><p>Book requests from chat messages will be shown here.</p></section> : <div className="request-list">{requests.map((request) => <article className="panel request-card" key={request.id}><div className="request-card-title"><div><p className="eyebrow">REQUEST FROM CHAT</p><h2>{request.title || 'Book title needs review'}</h2></div><span className="open-label">Open request</span></div><p><strong>Requested by:</strong> {request.member}</p><p><strong>Preferred area:</strong> {request.location}</p><blockquote>{request.message}</blockquote><p className="help-text">Message date: {formatDate(request.sent_at)}</p>{request.possibleMatches.length ? <div className="possible-matches"><h3>Possible available copies</h3><ul>{request.possibleMatches.map((offer) => <li key={offer.id}><strong>{offer.member_name}</strong>{offer.location ? ` — ${offer.location}` : ''} <StatusBadge status="available" /></li>)}</ul><p className="help-text">Please confirm with both members. A possible match does not mean the request was fulfilled.</p></div> : <p className="help-text">No matching available copy is listed at the moment. This request is not marked fulfilled.</p>}</article>)}</div>}</>;
+}
 
-        {dashboardError && <div className="error-banner" role="alert">
-          <div><strong>Couldn’t load the dashboard.</strong><span>{dashboardError}</span></div>
-          <button type="button" onClick={loadDashboard}>Try again</button>
-        </div>}
+function needsManualReview(message) {
+  return message.category === 'ambiguous message' || message.category === 'return confirmation' || Number(message.copyAvailability?.lent || 0) > 0 || (message.category === 'borrowing confirmation' && /has been picked up/i.test(message.body) && /agree on the return date/i.test(message.body));
+}
+function ChatImportPage({ importSummary, onImportComplete }) {
+  const [preview, setPreview] = useState(null); const [previewLoading, setPreviewLoading] = useState(false); const [importLoading, setImportLoading] = useState(false); const [error, setError] = useState('');
+  async function loadPreview() { setPreviewLoading(true); setError(''); try { setPreview(await previewChatImport()); } catch (err) { setError(err.message || 'Could not preview chat.'); } finally { setPreviewLoading(false); } }
+  async function importChat() { if (!preview || importSummary || importLoading) return; setImportLoading(true); setError(''); try { onImportComplete(await importSampleChat()); } catch (err) { setError(err.message || 'Could not import chat.'); } finally { setImportLoading(false); } }
+  const review = (preview?.messages || []).filter(needsManualReview);
+  return <><PageHeading eyebrow="WHATSAPP ARCHIVE" title="Preview and import chat" description="Read the messages and review uncertain details before importing. Ambiguous chat does not create a loan." />
+    <section className="panel"><div className="section-title-row"><h2>Chat file</h2><button className="primary-button" type="button" onClick={loadPreview} disabled={previewLoading}>{previewLoading ? 'Previewing…' : 'Preview WhatsApp chat'}</button></div><p className="help-text">Import happens only after you press the import button. Existing messages are protected from duplicate imports.</p><ErrorBox error={error} />{previewLoading && <Loading>Reading chat messages…</Loading>}
+      {!previewLoading && preview && <><div className="preview-meta"><strong>{preview.totalMessages} messages found</strong><span>{preview.source}</span></div><h3>Message categories</h3><div className="category-grid">{categories.map(([key, label]) => <article className="category-card" key={key}><span>{label}</span><strong>{preview.categoryCounts?.[key] || 0}</strong></article>)}</div><section className="review-section"><h3>Messages for manual review ({review.length})</h3><p className="help-text">Original message text is shown so a person can decide what it means.</p>{review.length ? <div className="review-list">{review.map((message) => <article className="review-item" key={message.index}><div className="review-meta"><strong>Message {message.index}: {message.sender || 'Unknown sender'}</strong><span>{message.date}{message.time ? `, ${message.time}` : ''} · {message.category}</span></div><p>{message.originalText || message.body}</p>{message.reviewNote && <p className="help-text">{message.reviewNote}</p>}</article>)}</div> : <p>No messages need manual review.</p>}</section>
+        {importSummary ? <section className="import-summary" aria-live="polite"><h3>Import result</h3><p>{importSummary.messagesImported === 0 && importSummary.messagesAlreadyPresent > 0 ? `No new messages were added. ${importSummary.messagesAlreadyPresent} were already present.` : `${importSummary.messagesImported} messages were added.`}</p><div className="summary-grid">{[['Messages added', importSummary.messagesImported], ['Members created', importSummary.membersCreated], ['Books created', importSummary.booksCreated], ['Offers created', importSummary.offersCreated], ['Loans created', importSummary.loansCreated], ['For review', importSummary.messagesRequiringReview]].map(([label, value]) => <div key={label}><strong>{value ?? 0}</strong><span>{label}</span></div>)}</div><p>This result stays visible while you move between pages.</p></section> : <button className="primary-button" type="button" onClick={importChat} disabled={importLoading}>{importLoading ? 'Importing…' : 'Import chat to database'}</button>}</>}
+      {!previewLoading && !preview && !error && <p className="empty-state">Choose Preview WhatsApp chat to see messages and review items.</p>}
+    </section></>;
+}
 
-        <section className="stats-grid" aria-label="Library overview">
-          {stats.map((stat) => (
-            <article className={`stat-card ${stat.kind === 'overdue' && stat.value > 0 ? 'stat-card-alert' : ''}`} key={stat.kind}>
-              <span className={`stat-icon icon-${stat.kind}`} aria-hidden="true">{stat.icon}</span>
-              <p className="stat-label">{stat.label}</p>
-              <strong className="stat-value">{dashboardLoading && !dashboard ? '—' : stat.value}</strong>
-              <span className="stat-hint">{stat.hint}</span>
-            </article>
-          ))}
-        </section>
-
-        <div className="content-grid">
-          <section className="panel search-panel" aria-labelledby="search-title">
-            <div className="panel-heading">
-              <div><p className="eyebrow">FIND YOUR NEXT READ</p><h2 id="search-title">Search the books</h2></div>
-            </div>
-            <form className="search-form" onSubmit={handleSearch}>
-              <label className="sr-only" htmlFor="book-search">Search by book title</label>
-              <input id="book-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Try “The Namesake”" maxLength="191" required />
-              <button className="primary-button" type="submit" disabled={searchLoading}>{searchLoading ? 'Searching…' : 'Search'}</button>
-            </form>
-            <p className="search-help">Find who has a copy, its pickup area, and whether it’s available.</p>
-
-            {searchError && <div className="inline-error" role="alert">{searchError}</div>}
-            {searchLoading && <div className="loading-state" role="status"><span className="spinner" />Looking through the catalogue…</div>}
-            {!searchLoading && hasSearched && !searchError && results.length === 0 && (
-              <div className="empty-state"><span aria-hidden="true">⌕</span><strong>No matching books found</strong><p>Try another title or a shorter search.</p></div>
-            )}
-            {!searchLoading && results.length > 0 && <div className="results-wrap">
-              <p className="results-count">{results.length} {results.length === 1 ? 'copy' : 'copies'} found</p>
-              <div className="table-scroll">
-                <table>
-                  <thead><tr><th>Book</th><th>Offered by</th><th>Location</th><th>Status</th></tr></thead>
-                  <tbody>{results.map((result) => <tr key={result.key}>
-                    <td className="book-cell">{result.title}</td>
-                    <td>{result.member || '—'}</td>
-                    <td>{result.location || '—'}</td>
-                    <td>{result.status === 'unlisted'
-                      ? <span className="status-badge status-unlisted">No offer listed</span>
-                      : <StatusBadge status={result.status} />}</td>
-                  </tr>)}</tbody>
-                </table>
-              </div>
-            </div>}
-          </section>
-
-          <section className="panel attention-panel" aria-labelledby="attention-title">
-            <div className="panel-heading attention-heading">
-              <div><p className="eyebrow">NEEDS A NUDGE</p><h2 id="attention-title">Overdue loans</h2></div>
-              <span className="count-pill">{dashboardLoading && !dashboard ? '—' : overdueLoans.length}</span>
-            </div>
-            {dashboardLoading && !dashboard ? (
-              <div className="loading-state compact" role="status"><span className="spinner" />Loading loans…</div>
-            ) : overdueLoans.length === 0 ? (
-              <div className="empty-state compact-empty"><span aria-hidden="true">✓</span><strong>All caught up</strong><p>No books are overdue right now.</p></div>
-            ) : <ul className="overdue-list">{overdueLoans.map((loan) => <li key={loan.id}>
-              <span className="overdue-book-icon" aria-hidden="true">▤</span>
-              <div className="overdue-detail"><strong>{loan.book_title}</strong><span>With {loan.borrower_name}</span></div>
-              <div className="due-date"><span>Due</span><strong>{formatDate(loan.due_at)}</strong></div>
-            </li>)}</ul>}
-          </section>
-        </div>
-        <footer className="page-footer">Made for readers who share. Keep a book moving.</footer>
-        </>}
-      </div>
-    </main>
-  );
+export default function App() {
+  const [view, setView] = useState('dashboard'); const [importSummary, setImportSummary] = useState(null);
+  const [data, setData] = useState(null); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  const loadDashboard = useCallback(async () => { setLoading(true); setError(''); try { const [health, members, books, offers, loans, requests] = await Promise.all([getHealth(), getMembers(), getBooks(), getOffers(), getLoans(), getBookRequests()]); setData({ health, members, books, offers, loans, requests }); } catch (err) { setError(err.message || 'Could not load dashboard information.'); } finally { setLoading(false); } }, []);
+  useEffect(() => { loadDashboard(); }, [loadDashboard]);
+  useEffect(() => { const onNavigate = (event) => setView(event.detail); window.addEventListener('bookloop:navigate', onNavigate); return () => window.removeEventListener('bookloop:navigate', onNavigate); }, []);
+  return <div className="app-shell"><header className="topbar"><a className="brand" href="#main" onClick={(event) => { event.preventDefault(); setView('dashboard'); }}><span className="brand-mark" aria-hidden="true">B</span><span>Neighbourhood Bookshare</span></a><nav className="main-nav" aria-label="Main navigation">{navItems.map(([key, label]) => <button key={key} className={`nav-button ${view === key ? 'current' : ''}`} type="button" aria-current={view === key ? 'page' : undefined} onClick={() => setView(key)}>{label}</button>)}</nav><span className={`connection-state ${data?.health ? 'connected' : ''}`} role="status">{data?.health ? 'Service connected' : loading ? 'Connecting…' : 'Service unavailable'}</span></header>
+    <main className="page-content" id="main">{view === 'dashboard' ? <DashboardPage onRefresh={loadDashboard} loading={loading} error={error} data={data} /> : view === 'find-books' ? <FindBooksPage /> : view === 'loans' ? <LoansPage onLoanChanged={loadDashboard} /> : view === 'book-requests' ? <BookRequestsPage /> : <ChatImportPage importSummary={importSummary} onImportComplete={setImportSummary} />}</main>
+    <footer className="site-footer">A community library works when we share books with care.</footer></div>;
 }

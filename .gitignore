@@ -5,3 +5,4 @@ node_modules/
 dist/
 build/
 coverage/
+backend/database/.demo-data-manifest.json
